@@ -241,8 +241,8 @@ then a clean prompt. Total download is ~150 MB (PySide6 is the bulk).
 python src/viewport.py
 ```
 
-**You should see:** a window with a grid floor, a default light rig, and
-an empty 3D space. Drag a `.glb`, `.obj`, `.ply`, or `.usd` file onto the
+**You should see:** a window with a gray cube on a ground plane, a grid,
+and a default light rig. Drag a `.glb`, `.obj`, `.ply`, or `.usd` file onto the
 window — it loads.
 
 > **If stuck — black window, no grid?** Your GPU driver is older than
