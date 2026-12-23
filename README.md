@@ -114,7 +114,7 @@ A window opens with a cube on a grid. **Drag a model onto it to load it.** USD, 
 ```mermaid
 flowchart TD
     accTitle: From viewport to ComfyUI
-    accDescr: You frame a shot and press P or L. The viewport writes the depth, normal and camera files. You load them in ComfyUI.
+    accDescr: You frame a shot and press P and L. The viewport writes the depth, normal and camera files. You load them in ComfyUI.
     A["You frame<br/>a shot"] --> B["Depth and<br/>normals saved"]
     B --> C["Camera<br/>saved"]
     C --> D["You load them<br/>in ComfyUI"]
