@@ -1,211 +1,50 @@
-# comfyui_3D_viewport
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/wordmark-dark.svg">
+    <img src="assets/readme/wordmark.svg" alt="comfyui-3D-viewport" width="480">
+  </picture>
+</p>
 
-A native OpenGL 3D viewport for ComfyUI workflows — physical-camera–accurate,
-non-blocking, and able to stream depth + normal AOVs, screenshots, and camera
-state into ComfyUI's ControlNet / 3D pipelines.
+# A 3D viewport with real camera lenses, for ComfyUI.
 
-This repo is the **data producer**. The thinking happens next door in
-[`Comfy-Cozy`](https://github.com/JosephOIbrahim/Comfy-Cozy), the Opus 4.7
-co-pilot that consumes the AOVs and camera state when artists ask for changes.
+Frame a shot in a desktop window, then save the depth, normals and camera for ControlNet and 3D workflows.
 
----
+<br>
 
-## Architecture
+<a href="#01-install"><img src="assets/readme/open-the-viewport.svg" alt="Open the viewport" height="64"></a>
 
-**Tone key for both diagrams.** Deep **navy** = the local, deterministic
-world (geometry, math, framebuffers, the things the viewport literally is).
-Warm **amber** = anything that crosses outward — the bridge surface, ComfyUI,
-the LLM brain. Same two tones used everywhere so you can scan a diagram
-and read "this side vs. that side" at a glance.
+<sub>Early project, no releases yet<br>Needs Python 3.10 to 3.12 and a GPU with OpenGL 3.3.</sub>
 
-### Diagram 1 — Viewport internals & bridge surface (this repo)
+<br>
 
-```mermaid
-flowchart LR
-    classDef navy  fill:#1f2a44,stroke:#3b5bdb,color:#e9ecf5,stroke-width:1.2px
-    classDef amber fill:#3d2b14,stroke:#d99458,color:#fde8cf,stroke-width:1.2px
+<img src="assets/readme/viewport.png" alt="The viewport with its default scene: a gray cube on a dark floor, over a grid" width="760">
 
-    subgraph SCENE[" 3D scene graph "]
-        usd[usd_loader.py]
-        mesh[mesh_importers.py]
-        env[environment.py]
-        light[lighting.py]
-        anim[animation.py]
-    end
+<sub>The default scene. Drop in your own model to replace it.</sub>
 
-    subgraph RENDER[" OpenGL render pipeline "]
-        cam[camera.py<br/>physical lens]
-        proj[projection.py]
-        shade[shading.py]
-        grid[grid.py]
-        hud[hud.py]
-        view[viewport.py]
-        aov[aov_renderer.py<br/>depth · normal]
-        aovx[aov_export.py]
-        shot[screenshot.py]
-    end
+<br>
 
-    subgraph BRIDGE[" Bridge surface — crosses out "]
-        srv[bridge_server.py<br/>WebSocket]
-        cb[comfy_bridge.py<br/>HTTP/JSON]
-        cn[controlnet_bridge.py<br/>workflow + ControlNet]
-        camjson[(camera_state.json)]
-    end
+| Go to | When you want to |
+|:---|:---|
+| **[01 Install](#01-install)** | Open it and load a model |
+| **[02 Controls](#02-controls)** | Learn the mouse and keys |
+| **[03 Send it to ComfyUI](#03-send-it-to-comfyui)** | Send a shot to ComfyUI |
+| **[04 When you get stuck](#04-when-you-get-stuck)** | Fix something that isn't working |
+| **[05 Reference](#05-reference)** | Read the formats and design notes |
 
-    SCENE --> view
-    cam --> view
-    proj --> view
-    shade --> view
-    grid --> view
-    hud --> view
-    view --> aov --> aovx
-    view --> shot
-    cam --> srv
-    aovx --> cn
-    shot --> cn
-    srv --> camjson
-    srv -->|broadcast| ext((ComfyUI sidebar))
-    cb -->|/api/camera<br/>/api/aov| ext
-    cn -->|/prompt · /upload| ext
+<img src="assets/readme/section-1.svg" alt="Section 1 of 5" width="100%" height="80">
 
-    class usd,mesh,env,light,anim,cam,proj,shade,grid,hud,view,aov,aovx,shot navy
-    class srv,cb,cn,camjson,ext amber
-```
+## 01 Install
 
-Navy is everything that stays in-process (scene graph, GL render pipeline).
-Amber is everything that leaves — the WebSocket / HTTP / ControlNet bridges
-and the ComfyUI sidebar they talk to. The viewport never calls an LLM itself.
-
-### Diagram 2 — Where the AOVs land: the Comfy-Cozy / Opus 4.7 brain
-
-```mermaid
-flowchart TB
-    classDef navy  fill:#1f2a44,stroke:#3b5bdb,color:#e9ecf5,stroke-width:1.2px
-    classDef amber fill:#3d2b14,stroke:#d99458,color:#fde8cf,stroke-width:1.2px
-
-    vp([comfyui_3D_viewport<br/>depth · normal · camera])
-    comfy([ComfyUI<br/>diffusion / ControlNet])
-
-    subgraph AGENT[" Comfy-Cozy agent · G:\\Comfy-Cozy\\agent\\ "]
-        sysprompt["system_prompt.py<br/>build_system_prompt_blocks()"]
-        main[main.py<br/>agent loop · tool use]
-        anthropic[llm/_anthropic.py<br/>signatures · thinking · cache]
-        vision[brain/vision.py<br/>analyze · compare · suggest]
-        tools{{tools/ — 100+ MCP tools}}
-    end
-
-    subgraph CACHE[" Anthropic prompt cache "]
-        b1[Block 1 · stable prefix<br/>identity + paths + RULES<br/>+ comfyui_core.md]
-        b2[Block 2 · topical knowledge<br/>3d / flux / controlnet / ...]
-        b3[Block 3 · volatile session<br/>notes · last output · recs]
-        bT[last-tool cache pin]
-    end
-
-    api[(Anthropic API<br/>claude-opus-4-7<br/>extended thinking)]
-
-    vp --> comfy
-    comfy --> tools
-    tools --> vision
-    sysprompt --> b1
-    sysprompt --> b2
-    sysprompt -.-> b3
-    main --> anthropic
-    anthropic --> b1
-    anthropic --> b2
-    anthropic --> b3
-    anthropic --> bT
-    anthropic --> api
-    vision --> anthropic
-
-    class vp,comfy navy
-    class sysprompt,main,anthropic,vision,tools,b1,b2,b3,bT,api amber
-```
-
-Navy is the deterministic data side — the viewport, ComfyUI, the artifacts.
-Amber is the Opus 4.7 brain: the agent loop, the prompt-cache blocks (two of
-them ephemeral-cached, the third deliberately volatile), the last-tool cache
-pin, and the API itself. Three of Anthropic's four cache breakpoints stay
-hot across a session, so the 100+ tool schema and the knowledge prefix ride
-the cache for free after the first turn.
-
----
-
-## Recent changes (May 2026)
-
-The viewport surface itself is stable; the meaningful upgrade was on the
-brain side. Summary of what's new across the pair:
-
-| Layer | Change |
-|---|---|
-| Model defaults | `AGENT_MODEL` flipped to `claude-opus-4-7`; new `FAST_MODEL` (`claude-haiku-4-5`) and `VISION_MODEL` tiers, all env-overridable. |
-| Extended thinking | Wired through `provider.stream()` / `provider.create()` with a per-call `thinking_budget`. Default budget on the agent loop: 4000 tokens; vision: 2000 tokens. |
-| Signature handling | `ThinkingBlock.signature` captured from API and replayed in multi-turn messages — required for safe extended thinking + tool use. |
-| Prompt caching | System prompt split into three blocks (stable prefix · topical knowledge · volatile tail) so two long-lived cache breakpoints survive across turns. The last-tool breakpoint is unchanged, so the 100+ tool schema also caches. |
-| Vision pipeline | The static `analyze_image` / `compare_outputs` / `suggest_improvements` system prompts now ship under a cache block; previously zero caching on vision. |
-| Multi-provider safety | `system: str | list[dict]` and `thinking_budget` propagated through OpenAI / Gemini / Ollama providers (flattened where not supported) so the call site is provider-agnostic. |
-| Docs | Parent path corrected from the stale `C:\Users\User\comfyui-agent\` to `G:\Comfy-Cozy\agent\`; architecture quick-reference rewritten to match the real layout. |
-
----
-
-## Get it running
-
-**Goal.** A 3D viewport window on your desktop, talking to ComfyUI.
-**Time.** ~5 minutes if Python 3.10+ is already installed, ~10 if not.
-
-If you'd rather skip the walk-through, the 60-second version:
-
-```bash
-git clone https://github.com/JosephOIbrahim/comfyui-3D-viewport
-cd comfyui-3D-viewport
-python -m venv .venv && .venv\Scripts\activate
-pip install -r requirements.txt
-python -m src.viewport
-```
-
-A window opens. You're in.
-
-### The walk-through (four miles)
-
-Each step has a time tag and a **You should see** check. If a step takes
-more than 2× the time tag, the **If stuck** note below it covers the
-common gotcha. You can stop and pick up between miles — your virtual
-environment remembers where you were.
-
----
-
-#### Mile 1 of 4 · Get Python  ·  ⏱ 5 min (skip if you have 3.10–3.12)
-
-Grab the installer from [python.org/downloads](https://www.python.org/downloads/).
-On the **first** installer screen, tick the box that says
-**"Add python.exe to PATH"** before clicking Install. That single
-checkbox prevents most install pain people hit later.
-
-**You should see:** open a new terminal, type `python --version`, and a
-version `3.10.x`–`3.12.x` prints back.
-
-> **If stuck:** if typing `python` opens the Microsoft Store, you missed
-> the PATH checkbox. Uninstall from "Add or Remove Programs", re-run the
-> installer, tick the box.
-
----
-
-#### Mile 2 of 4 · Grab the code  ·  ⏱ 30 sec
+**1. Get the code**
 
 ```bash
 git clone https://github.com/JosephOIbrahim/comfyui-3D-viewport
 cd comfyui-3D-viewport
 ```
 
-**You should see:** a `comfyui-3D-viewport` folder with `src/`, `tests/`,
-`docs/`, and a `requirements.txt` inside.
+<br>
 
-> **If stuck:** no `git` installed? Click the green **Code** button on
-> the GitHub page and pick **Download ZIP**. Unzip, then `cd` into the
-> folder.
-
----
-
-#### Mile 3 of 4 · Install the libraries  ·  ⏱ 2–3 min
+**2. Install the libraries**
 
 ```bash
 python -m venv .venv
@@ -213,96 +52,120 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-The first line builds a **virtual environment** — a sandbox so this
-project's libraries can't fight with anything else on your machine.
-The second line steps into the sandbox: once it's active, your terminal
-prompt grows a `(.venv)` on the left. That's the visual cue you're
-inside.
+On macOS or Linux, the second line is `source .venv/bin/activate`.
 
-**You should see:** a stream of "Successfully installed ..." lines,
-then a clean prompt. Total download is ~150 MB (PySide6 is the bulk).
+<br>
 
-> **If stuck — slow pip?** Normal. PySide6 is large. Five minutes is fine.
->
-> **If stuck — usd-core error?** You're on Python 3.13+. Drop to 3.12
-> and re-run from Mile 1.
->
-> **If stuck — wrong terminal?** On PowerShell, `.venv\Scripts\activate`
-> works. On Git Bash, use `source .venv/Scripts/activate`. On macOS/Linux,
-> `source .venv/bin/activate`.
-
----
-
-#### Mile 4 of 4 · Open the viewport  ·  ⏱ 10 sec
+**3. Open the viewport**
 
 ```bash
-python -m src.viewport
+python src/viewport.py
 ```
 
-**You should see:** a window with a grid floor, a default light rig, and
-an empty 3D space. Drag a `.glb`, `.obj`, `.ply`, or `.usd` file onto the
-window — it loads.
+A window opens with a cube on a grid. **Drag a model onto it to load it.** USD, GLB, glTF, OBJ and PLY all work.
 
-> **If stuck — black window, no grid?** Your GPU driver is older than
-> the GL version this needs. Update it.
->
-> **If stuck — text microscopic on a 4K monitor?** Set
-> `set QT_SCALE_FACTOR=1.5` before launching, or `1.75` for higher DPI.
+<img src="assets/readme/section-2.svg" alt="Section 2 of 5" width="100%" height="80">
 
-You're in. From here:
+## 02 Controls
 
-- Drag-and-drop a mesh and orbit the camera (left-drag) to find your shot.
-- Hit the AOV button to write a depth + normal pass to disk.
-- For ComfyUI integration and the bridge protocol, read
-  [`docs/architecture_decision.md`](docs/architecture_decision.md) and
-  [`docs/integration_contract.md`](docs/integration_contract.md).
+| To do this | Use |
+|:---|:---|
+| **Orbit** | Alt + left drag |
+| **Pan** | Alt + middle drag |
+| **Zoom** | Scroll |
+| **Frame the scene** | F |
+| **Change camera and lens** | 1 to 4, or 0 for a plain 45° view |
+| **Save depth and normals** | P |
+| **Save the camera** | L |
 
-### Run the tests (optional, ~30 sec)
+<br>
 
-```bash
-pytest tests/
+<details>
+<summary><strong>See the camera presets and every other key</strong></summary>
+
+<br>
+
+| Key | Camera |
+|:---|:---|
+| **1** | ARRI Alexa 35 with Cooke Anamorphic 40mm |
+| **2** | RED V-RAPTOR with Atlas Orion 65mm |
+| **3** | Sony VENICE 2 with Cooke S7/i 50mm |
+| **4** | ARRI Alexa 35 Super 35 with Cooke S7/i 25mm |
+
+<br>
+
+| Key | What it does |
+|:---|:---|
+| **W** | Change shading |
+| **G** | Change lights |
+| **E** | Change background |
+| **T** | Start or stop the turntable |
+| **H** | Show or hide the overlay |
+| **Tab** or click | Select an object |
+| **Esc** | Deselect, or stop the turntable |
+| **B** | Connect to ComfyUI |
+
+</details>
+
+<img src="assets/readme/section-3.svg" alt="Section 3 of 5" width="100%" height="80">
+
+## 03 Send it to ComfyUI
+
+```mermaid
+flowchart TD
+    accTitle: From viewport to ComfyUI
+    accDescr: You frame a shot and press P and L. The viewport writes the depth, normal and camera files. You load them in ComfyUI.
+    A["You frame<br/>a shot"] --> B["Depth and<br/>normals saved"]
+    B --> C["Camera<br/>saved"]
+    C --> D["You load them<br/>in ComfyUI"]
+    classDef default fill:#CFCFCF,stroke:#0A0A0A,stroke-width:1.5px,color:#0A0A0A
+    classDef software fill:#FF7759,stroke:#0A0A0A,stroke-width:2.5px,color:#0A0A0A
+    class B,C software
+    linkStyle default stroke:#808080,stroke-width:2px
 ```
 
-187 tests across 16 modules, fully mocked, no ComfyUI required. Useful when
-something breaks and you want to know whether it's the code or your machine.
+<sub>Orange is the viewport. Gray is you.</sub>
 
----
+<br>
 
-## File map
+**Files are the simple route.** They are written to the folder you started from.
 
-```
-src/
-  viewport.py          OpenGL window + render loop
-  camera.py            Physical-camera math (sensor · focal length · DOF)
-  projection.py        World → screen projection
-  shading.py           Materials and shader programs
-  lighting.py          Multi-light rig
-  environment.py       HDRI / sky
-  grid.py · hud.py     Reference visuals
-  animation.py         Timeline + keyframes
-  selection.py         Object picking
-  outliner.py          Scene tree UI
-  gizmo.py             Transform handles
-  undo.py              Undo stack
-  usd_loader.py        USD scene import
-  mesh_importers.py    GLB / OBJ / PLY
-  texture_manager.py   GPU texture lifecycle
-  aov_renderer.py      Depth + normal pass renderer
-  aov_export.py        AOV serialization
-  screenshot.py        Frame capture + batching
-  bridge_server.py     Async WebSocket server (Qt event loop)
-  comfy_bridge.py      HTTP/JSON to ComfyUI /api/camera, /api/aov
-  controlnet_bridge.py Build & queue ControlNet workflows
-  config.py            Constants + paths
-  math_utils.py        Shared math helpers
-  stage_builder.py     Scene initialization
-  file_drop.py         Drag-and-drop handler
-```
+| Press | You get | Use it with |
+|:---|:---|:---|
+| **P** | `depth_aov.png` and `normal_aov.png` | ControlNet |
+| **L** | `camera_export.json` | Load3D and other camera nodes |
 
----
+<br>
 
-## Related projects
+**A live link needs something listening.** The viewport sends its camera on `ws://127.0.0.1:8766`, and posts to `/api/camera` and `/api/aov` on ComfyUI. This repo doesn't include the ComfyUI side.
 
-- [Comfy-Cozy](https://github.com/JosephOIbrahim/Comfy-Cozy) — the Opus 4.7
-  co-pilot that consumes this viewport's AOVs / camera state and steers
-  ComfyUI on the artist's behalf.
+<img src="assets/readme/section-4.svg" alt="Section 4 of 5" width="100%" height="80">
+
+## 04 When you get stuck
+
+| What you see | Try this first |
+|:---|:---|
+| **`No module named 'animation'`** | Run `python src/viewport.py`, not `python -m src.viewport` |
+| **`usd-core` won't install** | Check your Python version. Use 3.12 |
+| **A black window** | Update your GPU driver |
+| **Tiny text on a 4K screen** | Run `set QT_SCALE_FACTOR=1.5` before you open it |
+| **`python` opens the Microsoft Store** | Reinstall Python and tick **Add python.exe to PATH** |
+
+**[Report a problem](https://github.com/JosephOIbrahim/comfyui-3D-viewport/issues)**
+
+<img src="assets/readme/section-5.svg" alt="Section 5 of 5" width="100%" height="80">
+
+## 05 Reference
+
+| Page | What it holds |
+|:---|:---|
+| **[Full guide](docs/guide.md)** | A slower install, diagrams and the file map |
+| **[Data formats](docs/integration_contract.md)** | The camera file and every message |
+| **[Design decision](docs/architecture_decision.md)** | Why it is built this way |
+| **[Comfy-Cozy](https://github.com/JosephOIbrahim/Comfy-Cozy)** | The ComfyUI co-pilot this was built beside |
+
+<br>
+
+### License
+
+**There is no license file, so default copyright applies.**
